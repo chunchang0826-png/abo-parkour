@@ -312,6 +312,44 @@ const geoRoad = uvScale(new THREE.PlaneGeometry(ROADW, SEG).rotateX(-Math.PI/2),
 const geoDash = new THREE.BoxGeometry(.14,.02,2.2);
 const geoEdge = new THREE.BoxGeometry(.14,.02,SEG);
 const geoCurb = new THREE.BoxGeometry(WALK,.18,SEG);
+const BLDS = new Set();
+function tagB(b){ b.userData.bld = true; BLDS.add(b); return b; }
+const _box = new THREE.Box3(), _cam = new THREE.Vector3(), _head = new THREE.Vector3(), _ray = new THREE.Ray(), _hit = new THREE.Vector3(), _bp = new THREE.Vector3();
+function attached(o){ while (o){ if (o === world) return true; o = o.parent; } return false; }
+function hideOccluders(){   // 擋在鏡頭與阿伯之間、或把鏡頭包住的騎樓暫時隱形
+  camera.getWorldPosition(_cam); _head.set(player.position.x, 1.5 + py, 0);
+  const dir = _head.clone().sub(_cam), len = dir.length(); _ray.set(_cam, dir.normalize());
+  for (const b of BLDS){
+    if (!attached(b)){ BLDS.delete(b); continue; }
+    b.getWorldPosition(_bp);
+    if (_bp.distanceTo(_cam) > 26){ b.visible = true; continue; }
+    _box.setFromObject(b).expandByScalar(.25);
+    b.visible = !(_box.containsPoint(_cam) || (_ray.intersectBox(_box, _hit) && _hit.distanceTo(_cam) < len));
+  }
+}
+{ // 地面（騎樓後方、路口外圍不再露出天空）
+  const g = new THREE.Mesh(new THREE.PlaneGeometry(700,700).rotateX(-Math.PI/2), new THREE.MeshLambertMaterial({color:0x8f8a80}));
+  g.position.y = -0.03; g.receiveShadow = false; scene.add(g);
+}
+const skyG = new THREE.Group(); scene.add(skyG);
+{ // 夏日雲朵
+  const mk = (seed) => {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 256; const g = c.getContext('2d');
+    let r = seed; const rnd = () => (r = (r*9301 + 49297) % 233280) / 233280;
+    const puffs = [];
+    for (let i=0;i<16;i++){ const x = 90 + rnd()*330, w = 1 - Math.abs(x-256)/210; puffs.push([x, 175 - rnd()*70*w - 20, 38 + rnd()*48*w + 10]); }
+    for (const [x,y,rad] of puffs){ const gr = g.createRadialGradient(x,y+rad*.35,0,x,y+rad*.35,rad); gr.addColorStop(0,'rgba(190,210,232,.9)'); gr.addColorStop(1,'rgba(190,210,232,0)'); g.fillStyle=gr; g.beginPath(); g.arc(x,y+rad*.35,rad,0,7); g.fill(); }
+    for (const [x,y,rad] of puffs){ const gr = g.createRadialGradient(x,y-rad*.15,0,x,y,rad); gr.addColorStop(0,'rgba(255,255,255,1)'); gr.addColorStop(.6,'rgba(255,255,255,.85)'); gr.addColorStop(1,'rgba(255,255,255,0)'); g.fillStyle=gr; g.beginPath(); g.arc(x,y,rad,0,7); g.fill(); }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  };
+  const texs = [mk(11), mk(57), mk(203), mk(919)];
+  for (let i=0;i<22;i++){
+    const m = new THREE.SpriteMaterial({map:texs[i%4], fog:false, depthWrite:false, transparent:true, opacity:.92});
+    const sp = new THREE.Sprite(m); const a = i/22*Math.PI*2 + Math.random()*.25, el = .12 + Math.random()*.32, D = 190;
+    const w = 55 + Math.random()*55; sp.scale.set(w, w*.5, 1);
+    sp.position.set(Math.sin(a)*Math.cos(el)*D, 8 + Math.sin(el)*D*.75, -Math.cos(a)*Math.cos(el)*D); sp.renderOrder = -1; skyG.add(sp);
+  }
+}
 function makeSegment(withBuildings=true){
   const g = new THREE.Group();
   const road = new THREE.Mesh(geoRoad, M.road); road.receiveShadow = true; g.add(road);
@@ -320,7 +358,7 @@ function makeSegment(withBuildings=true){
     const e=new THREE.Mesh(geoEdge, s<0?M.yellow:M.line); e.position.set(s*(HALF-.35),.012,0); g.add(e);
     const c=new THREE.Mesh(geoCurb, M.curb); c.position.set(s*(HALF+WALK/2),.09,0); c.receiveShadow=true; g.add(c);
     if (withBuildings) for (let k=0;k<3;k++){
-      const b = pick(BUILD_VARIANTS).clone();
+      const b = tagB(pick(BUILD_VARIANTS).clone());
       b.position.set(s*(HALF+WALK), 0, -SEG/2 + BW/2 + k*BW); b.rotation.y = s>0 ? -Math.PI/2 : Math.PI/2;
       if (s<0) b.position.z = SEG/2 - BW/2 - k*BW;
       g.add(b);
@@ -503,15 +541,15 @@ function toast(t){ const el=$('toast'); el.textContent=t; el.style.opacity=1; cl
 function clearWorld(){ for (const o of [...world.children]) world.remove(o); segs=[]; items=[]; deco=[]; world.position.set(0,0,0); world.rotation.set(0,0,0); }
 function reset(){
   clearWorld();
-  speed=12; dist=0; score=0; drinks=0; streak=0; lane=0; laneX=0; vy=0; py=0; sliding=0; shield=0; sprint=0; jumps=0; jumpCd=0;
+  speed=14.4; dist=0; score=0; drinks=0; streak=0; lane=0; laneX=0; vy=0; py=0; sliding=0; shield=0; sprint=0; jumps=0; jumpCd=0;
   grounded=true; spoke={}; camYaw=0; playerYaw=0; deathType=''; turning=null;
-  built=-SEG; nextTurn=R(150,200); turnDir=Math.random()<.5?-1:1; turnQueued=false; junctionBuilt=false; rowAt=28;
+  built=-SEG; nextTurn=built + JW/2 + SEG*Math.round(R(150,200)/SEG); turnDir=Math.random()<.5?-1:1; turnQueued=false; junctionBuilt=false; rowAt=28;
   player.position.set(0,0,0); player.rotation.set(0,0,0); player.scale.set(1,1,1); if (model) model.rotation.y = Math.PI;
   buildAhead();
 }
 function buildAhead(){
   while (built < 150){
-    if (!junctionBuilt && built + SEG > nextTurn - JW/2 - 12){ buildJunction(); break; }
+    if (!junctionBuilt && built + SEG > nextTurn - JW/2 + 0.5){ buildJunction(); break; }
     if (junctionBuilt) break;
     const s = makeSegment(); place(s, 0, -(built + SEG/2)); segs.push(s); built += SEG;
   }
@@ -520,16 +558,15 @@ function buildJunction(){
   junctionBuilt = true;
   // 補一段短路接到路口
   const gap = (nextTurn - JW/2) - built;
-  if (gap > 0.5){ const s = makeSegment(false); s.scale.z = gap/SEG; place(s, 0, -(built + gap/2)); segs.push(s); }
+  if (gap > 0.5){ const s = makeSegment(false); s.scale.z = gap/SEG; place(s, 0, -(built + gap/2)); segs.push(s);
+    for (const sd of [-1,1]) for (let z=0; z<gap-0.5; z+=BW){ const b=tagB(pick(BUILD_VARIANTS).clone()); place(b, sd*(HALF+WALK), -(built + gap - BW/2 - z), sd>0?-Math.PI/2:Math.PI/2); segs.push(b); } }
   built = nextTurn + JW/2;
   const j = makeJunctionPlate(); place(j, 0, -nextTurn); segs.push(j);
   // 路口正前方：一排騎樓（撞牆處）＋轉彎指示牌
-  for (let k=-1;k<=1;k++){ const b = pick(BUILD_VARIANTS).clone(); place(b, k*BW, -(nextTurn + JW/2), 0); segs.push(b); }
+  for (let k=-1;k<=1;k++){ const b = tagB(pick(BUILD_VARIANTS).clone()); place(b, k*BW, -(nextTurn + JW/2), 0); segs.push(b); }
   const sign = makeArrowSign(turnDir); place(sign, -turnDir*1.6, -(nextTurn + JW/2 - 0.8), 0); segs.push(sign);
-  // 不能轉的那一側：矮牆＋花圃（轉彎時鏡頭會掃過，所以不放高樓）
-  { const g=new THREE.Group(); const w=new THREE.Mesh(new THREE.BoxGeometry(.5,1.3,JW+4), TILE[2]); w.position.y=.65; g.add(w);
-    for (let z=-JW/2-1.5; z<=JW/2+1.5; z+=1.6){ const b=new THREE.Mesh(new THREE.SphereGeometry(.55,8,6), M.plant); b.position.set(0,1.45,z); g.add(b); }
-    place(g, -turnDir*(JW/2+.3), -nextTurn); segs.push(g); }
+  // 不能轉的那一側：騎樓面向路口（鏡頭掃過時會自動隱形）
+  for (const k of [-.5,.5]){ const b = tagB(pick(BUILD_VARIANTS).clone()); place(b, -turnDir*(JW/2), -(nextTurn + k*BW), turnDir>0 ? Math.PI/2 : -Math.PI/2); segs.push(b); }
   // 轉進去的那條路先蓋好五段
   for (let k=0;k<5;k++){
     const s = makeSegment(); place(s, turnDir*(JW/2 + SEG/2 + k*SEG), -nextTurn, Math.PI/2); segs.push(s);
@@ -547,7 +584,7 @@ function stepTurn(dt){
   playerYaw = -turning.th * (1 - turning.done) * 0.6;
   if (turning.done >= 0.999){
     const d = -turning.pivotZ; turning = null;
-    built = d + JW/2 + 5*SEG; nextTurn = built + R(130, 190) * Math.max(.7, 1 - dist/6000);
+    built = d + JW/2 + 5*SEG; nextTurn = built + JW/2 + SEG*Math.max(5, Math.round(R(130, 190) * Math.max(.7, 1 - dist/6000)/SEG));
     turnDir = Math.random()<.5?-1:1; turnQueued=false; junctionBuilt=false; rowAt = d + JW/2 + 14; spoke.turn = 0;
   }
 }
@@ -685,8 +722,9 @@ function tick(){
 }
 const tmp = new THREE.Vector3();
 function step(dt){
-  if (turning){ laneX += (0 - laneX) * Math.min(1, dt*16); player.position.x = laneX; camRig.position.x = laneX*.6; stepTurn(dt); return; }
-  speed = Math.min(28, 12 + dist/110) * (sprint>0 ? 1.45 : 1);
+  skyG.rotation.y = world.rotation.y + performance.now()*0.0000035;
+  if (turning){ laneX += (0 - laneX) * Math.min(1, dt*16); player.position.x = laneX; camRig.position.x = laneX*.6; stepTurn(dt); hideOccluders(); return; }
+  speed = Math.min(34, 14.4 + dist/90) * (sprint>0 ? 1.45 : 1);
   if (sprint>0) sprint -= dt;
   const dz = speed*dt; dist += dz;
   score = Math.floor(dist) + drinks*20;
@@ -714,6 +752,7 @@ function step(dt){
   camRig.rotation.y = 0; camRig.position.x = laneX*.6;
   camera.position.set(0, 4.6 + py*.3, 7.6); camera.lookAt(0, 1.9 + py*.35, -6);
   player.position.x = laneX; player.rotation.y = playerYaw;
+  hideOccluders();
   // 地面高度（車頂、壕溝）
   let ground = 0, inTrench = false, carHit = null;
   const feet = py;
