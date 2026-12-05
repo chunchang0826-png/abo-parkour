@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>阿伯跑酷</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;
+    -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+    font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif}
+  #stage{position:fixed;left:50%;top:50%;transform-origin:center center;background:#7cc8f5;overflow:hidden}
+  #stage canvas{display:block;width:100%;height:100%}
+  .hud{position:absolute;top:2.5%;left:2%;right:2%;display:flex;justify-content:space-between;pointer-events:none;
+    color:#fff;font-weight:900;text-shadow:0 2px 0 #0006,0 0 6px #0008}
+  .hud .box{background:#0006;border-radius:999px;padding:.3em .8em;font-size:min(4.6vmin,24px)}
+  .panel{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:linear-gradient(#0000 55%,#000a);color:#fff;text-align:center;gap:2.2%}
+  .panel h1{margin:0;font-size:min(13vmin,64px);letter-spacing:.08em;color:#ffe14a;
+    text-shadow:0 4px 0 #d2451e,0 8px 18px #0009}
+  .panel p{margin:0 6%;font-size:min(3.2vmin,15px);opacity:.96;line-height:1.6;text-shadow:0 1px 3px #000}
+  .btn{pointer-events:auto;border:0;border-radius:999px;background:#ffcf2e;color:#5a2a00;font-weight:900;
+    font-size:min(5vmin,30px);padding:.5em 1.8em;box-shadow:0 6px 0 #c9861a,0 10px 20px #0007;font-family:inherit}
+  .btn:active{transform:translateY(4px);box-shadow:0 2px 0 #c9861a}
+  .hidden{display:none!important}
+  #loading{position:absolute;bottom:4%;width:100%;text-align:center;color:#fff;font-size:min(3vmin,16px);opacity:.9}
+  #toast{position:absolute;top:17%;width:100%;text-align:center;color:#fff;font-weight:900;font-size:min(7vmin,44px);
+    text-shadow:0 3px 0 #c0392b,0 0 12px #000a;opacity:0;transition:opacity .25s;pointer-events:none}
+  #arrow{position:absolute;top:24%;left:50%;transform:translateX(-50%);font-size:min(16vmin,110px);font-weight:900;
+    color:#ffeb3b;text-shadow:0 5px 0 #e65100,0 0 18px #000;opacity:0;pointer-events:none;transition:opacity .15s}
+  #arrow.ok{color:#76ff03;text-shadow:0 5px 0 #1b5e20,0 0 18px #000}
+  #jumps{position:absolute;bottom:4%;left:50%;transform:translateX(-50%);display:flex;gap:min(1.6vmin,10px);pointer-events:none}
+  #jumps i{width:min(3vmin,18px);height:min(3vmin,18px);border-radius:50%;background:#ffeb3b;box-shadow:0 0 0 2px #0008}
+  #jumps i.off{background:#ffffff40}
+  #jumps.cd i{background:#ff5252}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="hud" id="hud" style="visibility:hidden">
+    <div class="box" id="hudScore">分數 0</div>
+    <div class="box" id="hudDrink">🧋 0</div>
+    <div class="box" id="hudBest">最高 0</div>
+  </div>
+  <div id="toast"></div>
+  <div id="arrow"></div>
+  <div id="jumps"><i></i><i></i><i></i></div>
+  <div class="panel" id="startPanel">
+    <div style="flex:1 1 auto"></div>
+    <button class="btn" id="startBtn">開始</button>
+    <p>左右滑：換車道、路口轉彎｜往上滑：跳（連滑三段跳）｜往下滑：蹲<br>違停車能跳上車頂、垃圾車跳不過｜斗笠擋一次、藍白拖衝刺</p>
+    <div style="flex:0 0 9%"></div>
+    <div id="loading">載入中…</div>
+  </div>
+  <div class="panel hidden" id="overPanel">
+    <h1 id="overTitle">腳酸了！</h1>
+    <p id="overText"></p>
+    <button class="btn" id="againBtn">再玩一次</button>
+  </div>
+</div>
+
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+/* ================= 素材位置 ================= */
+const ON_CLAUDE = !/github\.io$|localhost|127\.0\.0\.1/.test(location.hostname);   // Claude 連結用上傳區，其他（GitHub）用同資料夾檔案
+const F = (local, blob) => ON_CLAUDE && blob ? '/_blob/' + blob : local;
+const ASSET = {
+  player: F('models/player.glb','78cc907fa333281530f0978315019b71'),
+  props: {
+    scooter:F('models/props/scooter.glb','d70370a3d6a73779832afbd18b48b460'), dog:F('models/props/dog.glb','15b6a31e8d40cd0f4e2468e15536e9d7'),
+    bubbletea:F('models/props/bubbletea.glb','33de2b2d36f43c35222106760fdaa7c3'), clothesline:F('models/props/clothesline.glb','28e0409b66ceaca016f3b132d94c1114'),
+    ditchcover:F('models/props/ditchcover.glb','a218d91aba5976f1db0a5928f146d4cf'), douli:F('models/props/douli.glb','b124474f08d9b8c6c2c9e10df17b70ef'),
+    slippers:F('models/props/slippers.glb','d6db3dc3a68c138045238f15bb9c06f9')
+  },
+  // 違停車：[檔案, 車長(公尺), 可上色, 車頂高度比例, 上不去(像一面牆)]
+  cars: [
+    [F('models/cars/taxi.glb','684794e8b2ebb50b8b764507e786c52d'),4.6,false,.92,false],
+    [F('models/cars/pickup.glb','778a8003080e942920d7e4bfae052b07'),4.0,false,.9,false],
+    [F('models/cars/sedan.glb','c5456378b5be5764267129b713b4d090'),4.6,true,.95,false],
+    [F('models/cars/van.glb','4ccfeaa5675f194026fcd6e165a42fc5'),4.9,true,.97,false],
+    [F('models/cars/mycar.glb','3ee63c4a54a9793d0cd04bf988a40299'),3.6,false,.95,false],
+    [F('models/cars/bus.glb','9d4d9704e6cc6ce395f076f373170700'),11.5,false,.97,false],
+    [F('models/cars/garbage.glb','2c7dcb3ff72d16b33d2802667aa48aeb'),7.2,false,1,true]
+  ],
+  tex: { tile:'tex/tile.jpg', shutter:'tex/shutter.jpg', floor:'tex/floor.jpg', road:'tex/road.jpg', wall:'tex/wall.jpg' }
+};
+
+/* ================= 強制直式 9:16 ================= */
+const stage = document.getElementById('stage');
+let rotated = false, SW = 0, SH = 0, renderer, camera;
+function layout(){
+  const vw = innerWidth, vh = innerHeight;
+  rotated = vw > vh;                     // 橫拿手機 → 畫面轉 90 度，仍以直式呈現
+  const W = rotated ? vh : vw, H = rotated ? vw : vh;
+  if (W / H > 9/16){ SH = H; SW = Math.round(H*9/16); } else { SW = W; SH = Math.round(W*16/9); }
+  stage.style.width = SW+'px'; stage.style.height = SH+'px';
+  stage.style.transform = `translate(-50%,-50%)${rotated?' rotate(90deg)':''}`;
+  if (renderer){ renderer.setSize(SW, SH, false); camera.aspect = 9/16; camera.updateProjectionMatrix(); }
+}
+addEventListener('resize', layout);
+addEventListener('orientationchange', ()=>setTimeout(layout,200));
+async function tryLockLandscape(){
+  const tmo = new Promise(r=>setTimeout(r,800));
+  await Promise.race([tmo, (async()=>{ try{
+    const el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) await el.requestFullscreen({navigationUI:'hide'});
+    if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('portrait');
+  }catch(e){} })()]);
+  setTimeout(layout, 300);
+}
+
+/* ================= 場景與夏日光線 ================= */
+renderer = new THREE.WebGLRenderer({antialias:true, powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.18;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+stage.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+{ // 夏日天空漸層
+  const c = document.createElement('canvas'); c.width = 4; c.height = 256; const g = c.getContext('2d');
+  const gr = g.createLinearGradient(0,0,0,256);
+  gr.addColorStop(0,'#1e7fe0'); gr.addColorStop(.55,'#5fc0ff'); gr.addColorStop(.8,'#b9ecff'); gr.addColorStop(1,'#fff3d6');
+  g.fillStyle = gr; g.fillRect(0,0,4,256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; scene.background = t;
+}
+scene.fog = new THREE.Fog(0xcbeeff, 55, 135);
+camera = new THREE.PerspectiveCamera(76, 9/16, 0.1, 220);
+const camRig = new THREE.Group(); scene.add(camRig); camRig.add(camera);
+camera.position.set(0, 5.0, 8.4); camera.lookAt(0, 2.0, -6);
+layout();
+
+scene.add(new THREE.HemisphereLight(0xcfeaff, 0xffcf8a, 1.25));
+const sun = new THREE.DirectionalLight(0xfff0cc, 2.7);
+sun.position.set(7, 15, 5); sun.castShadow = true;
+sun.shadow.mapSize.set(1024,1024);
+Object.assign(sun.shadow.camera, {left:-9,right:9,top:12,bottom:-12,near:1,far:45});
+sun.shadow.bias = -0.0008;
+scene.add(sun); scene.add(sun.target);
+
+const world = new THREE.Group(); scene.add(world);
+const _v = new THREE.Vector3(), _w = new THREE.Vector3(), UP = new THREE.Vector3(0,1,0);
+function place(obj, x, z, ry=0, y=0){        // 以「畫面座標」放進世界（世界會因轉彎而旋轉）
+  world.updateMatrixWorld();
+  _v.set(x,y,z); world.worldToLocal(_v); obj.position.copy(_v);
+  obj.rotation.y = ry - world.rotation.y; world.add(obj); return obj;
+}
+const posOf = o => o.getWorldPosition(_w);
+
+/* ================= 材質 ================= */
+const texLoader = new THREE.TextureLoader();
+function texMat(key, color, repeat=1, opts={}){
+  const m = new THREE.MeshLambertMaterial({color, ...opts});
+  texLoader.load(ASSET.tex[key], t=>{ t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 4; m.map = t; m.color.set(opts.tint ?? 0xffffff); m.needsUpdate = true; }, undefined, ()=>{});
+  return m;
+}
+const M = {
+  road: texMat('road', 0x4a4d52, 1, {tint:0xc9c9c9}),
+  line: new THREE.MeshLambertMaterial({color:0xffffff}),
+  yellow: new THREE.MeshLambertMaterial({color:0xffd21f}),
+  red: new THREE.MeshLambertMaterial({color:0xe53935}),
+  curb: new THREE.MeshLambertMaterial({color:0xd9d4c8}),
+  floor: texMat('floor', 0xa9a49a),
+  shutter: texMat('shutter', 0xc9ccd1),
+  glass: new THREE.MeshLambertMaterial({color:0x1d3448, emissive:0x0a1a2a}),
+  shopIn: new THREE.MeshBasicMaterial({color:0xffe3a0}),
+  white: new THREE.MeshLambertMaterial({color:0xf4f4f0}),
+  ac: new THREE.MeshLambertMaterial({color:0xe9e4d6}),
+  dark: new THREE.MeshLambertMaterial({color:0x2a2a2a}),
+  pit: new THREE.MeshBasicMaterial({color:0x2a1608}),
+  dirt: new THREE.MeshLambertMaterial({color:0x7a4b26}),
+  steel: new THREE.MeshLambertMaterial({color:0x8f99a3}),
+  plant: new THREE.MeshLambertMaterial({color:0x2fa64a}),
+  pot: new THREE.MeshLambertMaterial({color:0xc4622d})
+};
+const TILE_TINTS = [0xffffff, 0xffd6d6, 0xd2f2ff, 0xfff0b8, 0xd8ffd0, 0xffe0c2, 0xe6dcff];
+const TILE = TILE_TINTS.map(c=>texMat('tile', c, 1, {tint:c}));
+const BODY = [0xf1e6d2,0xf6c9c9,0xbfe4f5,0xf7e7a6,0xc9efc0,0xf4cfb0,0xd8ccf5].map(c=>new THREE.MeshLambertMaterial({color:c}));
+const ROOF = [0x1e88e5,0xe53935,0x43a047,0xfb8c00].map(c=>new THREE.MeshLambertMaterial({color:c}));
+const IRON = (()=>{ // 鐵窗格紋（透明）
+  const c=document.createElement('canvas'); c.width=c.height=128; const g=c.getContext('2d');
+  g.strokeStyle='#e9fffb'; g.lineWidth=6; for(let i=8;i<128;i+=24){ g.beginPath(); g.moveTo(i,0); g.lineTo(i,128); g.stroke(); }
+  g.lineWidth=7; [4,64,124].forEach(y=>{ g.beginPath(); g.moveTo(0,y); g.lineTo(128,y); g.stroke(); });
+  g.lineWidth=3; for(let i=20;i<128;i+=24){ g.beginPath(); g.arc(i,34,8,0,Math.PI*2); g.stroke(); g.beginPath(); g.arc(i,94,8,0,Math.PI*2); g.stroke(); }
+  const t=new THREE.CanvasTexture(c); t.colorSpace=THREE.SRGBColorSpace;
+  return [0x2ec4b6,0xffffff,0xff8fa3,0x5aa9ff].map(col=>new THREE.MeshLambertMaterial({map:t,color:col,transparent:true,alphaTest:.3,side:THREE.DoubleSide}));
+})();
+
+/* ================= 招牌（自創店名，程式寫字） ================= */
+const SHOPS_V = ['阿伯檳榔','永和豆漿','好運五金','鴻興機車','幸福麵包','阿美冰果室','大發電器','老王牛肉麵'];
+const SHOPS_H = ['金福氣小吃部','正宗碗粿','自助洗衣','歡唱卡拉OK','美美髮廊','永安藥局','刻印鑰匙','屏東肉圓'];
+const SIGN_BG = ['#e53935','#1e88e5','#fdd835','#43a047','#fb8c00','#8e24aa','#00acc1','#d81b60'];
+const SIGN_FG = ['#fff','#fff','#c62828','#fff','#fff','#ffeb3b','#fff','#fff'];
+const signCanvas = document.createElement('canvas'); signCanvas.width = signCanvas.height = 1024;
+const signTex = new THREE.CanvasTexture(signCanvas); signTex.colorSpace = THREE.SRGBColorSpace;
+const signMat = new THREE.MeshBasicMaterial({map:signTex});
+function drawSigns(){
+  const g = signCanvas.getContext('2d'); const F = '"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif';
+  SHOPS_V.forEach((name,i)=>{ const x=i*128;
+    g.fillStyle=SIGN_BG[i]; g.fillRect(x,0,128,512); g.strokeStyle='#ffffffcc'; g.lineWidth=8; g.strokeRect(x+8,8,112,496);
+    g.fillStyle=SIGN_FG[i]; g.textAlign='center'; g.textBaseline='middle';
+    const chars=[...name]; const fs=Math.min(96, 440/chars.length); g.font=`900 ${fs}px ${F}`;
+    chars.forEach((ch,k)=>g.fillText(ch, x+64, 256 + (k-(chars.length-1)/2)*fs*1.02));
+  });
+  SHOPS_H.forEach((name,i)=>{ const x=(i%2)*512, y=512+Math.floor(i/2)*128; const j=(i+3)%8;
+    g.fillStyle=SIGN_BG[j]; g.fillRect(x,y,512,128); g.strokeStyle='#ffffffcc'; g.lineWidth=7; g.strokeRect(x+7,y+7,498,114);
+    g.fillStyle=SIGN_FG[j]; g.textAlign='center'; g.textBaseline='middle';
+    const fs=Math.min(84, 470/[...name].length); g.font=`900 ${fs}px ${F}`; g.fillText(name, x+256, y+66);
+  });
+  signTex.needsUpdate = true;
+}
+drawSigns();
+(document.fonts && document.fonts.ready || Promise.resolve()).then(drawSigns);
+function uvRect(geo, u0, v0, u1, v1){ // 把平面的 UV 對到招牌圖集的一格
+  const uv = geo.attributes.uv; for (let i=0;i<uv.count;i++){ uv.setXY(i, u0+(u1-u0)*uv.getX(i), v0+(v1-v0)*uv.getY(i)); }
+  return geo;
+}
+function uvScale(geo, sx, sy){ const uv=geo.attributes.uv; for(let i=0;i<uv.count;i++) uv.setXY(i,uv.getX(i)*sx,uv.getY(i)*sy); return geo; }
+
+/* ================= 騎樓透天厝（預先做好幾種，合併成少量網格） ================= */
+const R = (a,b)=>a+Math.random()*(b-a), RI=(a,b)=>Math.floor(R(a,b+1)), pick=a=>a[Math.floor(Math.random()*a.length)];
+function bakeGroup(parts){ // parts: [geometry(已含位置), material]
+  const byMat = new Map();
+  for (const [geo, mat] of parts){ if(!byMat.has(mat)) byMat.set(mat, []); byMat.get(mat).push(geo.index ? geo.toNonIndexed() : geo); }
+  const g = new THREE.Group();
+  for (const [mat, geos] of byMat){
+    for (const ge of geos){ for (const k of Object.keys(ge.attributes)) if(!['position','normal','uv'].includes(k)) ge.deleteAttribute(k); }
+    const m = new THREE.Mesh(mergeGeometries(geos), mat); m.receiveShadow = true; g.add(m);
+  }
+  return g;
+}
+function box(w,h,d,x,y,z){ const g=new THREE.BoxGeometry(w,h,d); g.translate(x,y,z); return g; }
+function plane(w,h,x,y,z,ry=0){ const g=new THREE.PlaneGeometry(w,h); if(ry) g.rotateY(ry); g.translate(x,y,z); return g; }
+const BW = 6.4;           // 一棟寬度
+function makeBuildingVariant(v){
+  const P = []; const w = BW, fl = RI(2,4), FH = 3.1, H0 = 3.3, depth = 9, arc = 2.6;
+  const tileI = v % TILE.length, tile = TILE[tileI], body = BODY[tileI];
+  // 騎樓地坪、柱子、天花
+  P.push([uvScale(plane(w, arc, 0, 0.03, -arc/2, 0).rotateX(0)||null, 1,1), null]); P.pop();
+  { const g=new THREE.PlaneGeometry(w,arc); g.rotateX(-Math.PI/2); g.translate(0,0.04,-arc/2); uvScale(g,w/2.2,arc/2.2); P.push([g, M.floor]); }
+  for (const s of [-1,1]){ const g=box(0.55,H0,0.55, s*(w/2-0.28), H0/2, -0.3); uvScale(g,0.4,1.2); P.push([g, tile]); }
+  P.push([box(w, 0.4, arc, 0, H0+0.2, -arc/2), M.white]);
+  // 一樓店面：鐵捲門或營業中
+  if (v % 3 === 1){
+    P.push([plane(w-0.7, H0-0.2, 0, (H0-0.2)/2, -arc, 0), M.shopIn]);
+    P.push([box(w-0.7, 0.25, 0.1, 0, H0-0.3, -arc+0.06), pick(ROOF)]);
+  } else {
+    const g=plane(w-0.7, H0-0.3, 0, (H0-0.3)/2, -arc, 0); uvScale(g,(w-0.7)/2.5,1.2); P.push([g, M.shutter]);
+  }
+  // 樓上本體與外牆磁磚
+  const top = H0 + fl*FH;
+  P.push([box(w, top-H0, depth, 0, H0+(top-H0)/2, -depth/2), body]);
+  { const g=plane(w, top-H0, 0, H0+(top-H0)/2, 0.02, 0); uvScale(g, w/1.6, (top-H0)/1.6); P.push([g, tile]); }
+  // 每層窗戶＋鐵窗＋冷氣
+  const iron = IRON[v % IRON.length];
+  for (let f=0; f<fl; f++){
+    const y = H0 + f*FH + 1.5, n = w > 5.5 ? 2 : 1;
+    for (let k=0;k<n;k++){
+      const x = n===1 ? 0 : (k? 1.45 : -1.45);
+      P.push([plane(1.9, 1.4, x, y, 0.04, 0), M.glass]);
+      P.push([plane(2.1, 1.65, x, y, 0.42, 0), iron]);
+      P.push([box(2.1, 0.08, 0.42, x, y-0.82, 0.21), M.white]);
+      P.push([box(0.06, 1.65, 0.42, x-1.05, y, 0.21), M.white]);
+      P.push([box(0.06, 1.65, 0.42, x+1.05, y, 0.21), M.white]);
+    }
+    if ((f+v)%2===0) P.push([box(0.85,0.55,0.38, w/2-0.7, y-1.05, 0.25), M.ac]);
+    if ((f+v)%3===1){ P.push([box(0.36,0.32,0.36, -w/2+0.5, y-0.75, 0.3), M.pot]); P.push([box(0.5,0.4,0.5, -w/2+0.5, y-0.42, 0.3), M.plant]); }
+  }
+  // 頂樓：女兒牆、水塔、鐵皮加蓋
+  P.push([box(w, 0.6, 0.25, 0, top+0.3, -0.1), body]);
+  if (v%2===0){ P.push([new THREE.CylinderGeometry(0.55,0.55,1.2,12).translate(-w/4, top+1.1, -3), M.steel]);
+    P.push([box(0.9,0.5,0.9, -w/4, top+0.25, -3), M.dark]); }
+  if (v%3===2){ const g=box(w*0.9, 0.12, 5, 0, top+2.1, -5); g.rotateX(0); P.push([g, pick(ROOF)]);
+    P.push([box(0.12,2.1,0.12, -w*0.42, top+1.05, -2.6), M.steel]); P.push([box(0.12,2.1,0.12, w*0.42, top+1.05, -2.6), M.steel]); }
+  // 橫式招牌（騎樓上方）
+  { const i=v%8, u0=(i%2)*.5, v1=1-(.5+Math.floor(i/2)*.125); const g=plane(w-0.6, 0.95, 0, H0+0.75, 0.1, 0); uvRect(g,u0,v1-.125,u0+.5,v1); P.push([g, signMat]); }
+  // 直式招牌（凸出牆面，兩面都有字）
+  if (v%4!==3){ const i=(v*3)%8, u0=i/8, u1=u0+1/8, sx=w/2-0.45, sy=H0+0.9+Math.min(fl,2)*FH*0.5, sh=Math.min(3.4, fl*FH-0.6);
+    P.push([box(0.14, sh, 1.15, sx, sy, 0.62), M.white]);
+    P.push([uvRect(plane(1.05, sh-0.15, sx+0.08, sy, 0.62, Math.PI/2), u0,0.5,u1,1), signMat]);
+    P.push([uvRect(plane(1.05, sh-0.15, sx-0.08, sy, 0.62, -Math.PI/2), u0,0.5,u1,1), signMat]);
+  }
+  return bakeGroup(P.filter(p=>p[1]));
+}
+const BUILD_VARIANTS = Array.from({length:12}, (_,i)=>makeBuildingVariant(i));
+function makeParkedScooter(){
+  const g=new THREE.Group(); const col=new THREE.MeshLambertMaterial({color:pick([0xe53935,0x1e88e5,0xfdd835,0xffffff,0x43a047,0xff80ab])});
+  const b=new THREE.Mesh(new THREE.BoxGeometry(.5,.45,1.4),col); b.position.y=.55; g.add(b);
+  const s=new THREE.Mesh(new THREE.BoxGeometry(.4,.12,.6),M.dark); s.position.set(0,.84,-.2); g.add(s);
+  for(const z of[-.55,.55]){const w=new THREE.Mesh(new THREE.CylinderGeometry(.26,.26,.14,10),M.dark); w.rotation.z=Math.PI/2; w.position.set(0,.26,z); g.add(w);}
+  return g;
+}
+const SCOOTER_PARKED = Array.from({length:4}, makeParkedScooter);
+
+/* ================= 道路段（含兩側騎樓） ================= */
+const LANE = 2.2, ROADW = LANE*3 + 1.2, HALF = ROADW/2, SEG = 19.2, WALK = 0.7;
+const geoRoad = uvScale(new THREE.PlaneGeometry(ROADW, SEG).rotateX(-Math.PI/2), ROADW/9.6, SEG/9.6);
+const geoDash = new THREE.BoxGeometry(.14,.02,2.2);
+const geoEdge = new THREE.BoxGeometry(.14,.02,SEG);
+const geoCurb = new THREE.BoxGeometry(WALK,.18,SEG);
+function makeSegment(withBuildings=true){
+  const g = new THREE.Group();
+  const road = new THREE.Mesh(geoRoad, M.road); road.receiveShadow = true; g.add(road);
+  for (const x of [-LANE/2, LANE/2]) for (let z=-SEG/2+1.6; z<SEG/2; z+=4.8){ const d=new THREE.Mesh(geoDash,M.line); d.position.set(x,.01,z); g.add(d); }
+  for (const s of [-1,1]){
+    const e=new THREE.Mesh(geoEdge, s<0?M.yellow:M.line); e.position.set(s*(HALF-.35),.012,0); g.add(e);
+    const c=new THREE.Mesh(geoCurb, M.curb); c.position.set(s*(HALF+WALK/2),.09,0); c.receiveShadow=true; g.add(c);
+    if (withBuildings) for (let k=0;k<3;k++){
+      const b = pick(BUILD_VARIANTS).clone();
+      b.position.set(s*(HALF+WALK), 0, -SEG/2 + BW/2 + k*BW); b.rotation.y = s>0 ? -Math.PI/2 : Math.PI/2;
+      if (s<0) b.position.z = SEG/2 - BW/2 - k*BW;
+      g.add(b);
+      if (Math.random()<.55){ const sc=pick(SCOOTER_PARKED).clone(); sc.position.set(s*(HALF+WALK+1.4), .05, b.position.z+R(-2,2)); sc.rotation.y=Math.PI/2+R(-.2,.2); g.add(sc); }
+    }
+  }
+  return g;
+}
+function makeJunctionPlate(){
+  const g=new THREE.Group(); const p=uvScale(new THREE.PlaneGeometry(ROADW+WALK*2, ROADW+WALK*2).rotateX(-Math.PI/2),(ROADW+1.4)/5,(ROADW+1.4)/5);
+  const m=new THREE.Mesh(p,M.road); m.receiveShadow=true; g.add(m);
+  for (let i=-3;i<=3;i++){ const z=new THREE.Mesh(new THREE.BoxGeometry(.5,.02,2.4),M.line); z.position.set(i*1,.012,HALF+WALK-1.3); g.add(z); } // 斑馬線
+  return g;
+}
+function makeArrowSign(dir){
+  const c=document.createElement('canvas'); c.width=256; c.height=256; const g=c.getContext('2d');
+  g.fillStyle='#ffd21f'; g.fillRect(0,0,256,256); g.strokeStyle='#111'; g.lineWidth=14; g.strokeRect(10,10,236,236);
+  g.fillStyle='#111'; g.save(); g.translate(128,128); if(dir<0) g.scale(-1,1);
+  g.beginPath(); g.moveTo(-80,-28); g.lineTo(20,-28); g.lineTo(20,-70); g.lineTo(95,0); g.lineTo(20,70); g.lineTo(20,28); g.lineTo(-80,28); g.closePath(); g.fill(); g.restore();
+  const t=new THREE.CanvasTexture(c); t.colorSpace=THREE.SRGBColorSpace;
+  const grp=new THREE.Group(); const s=new THREE.Mesh(new THREE.PlaneGeometry(3.2,3.2), new THREE.MeshBasicMaterial({map:t})); s.position.y=3.2; grp.add(s);
+  for(const x of[-1.2,1.2]){ const p=new THREE.Mesh(new THREE.BoxGeometry(.15,1.7,.15),M.steel); p.position.set(x,.85,-.05); grp.add(p); }
+  return grp;
+}
+function makeWorkSign(){
+  const c=document.createElement('canvas'); c.width=256; c.height=256; const g=c.getContext('2d');
+  g.translate(128,128); g.rotate(Math.PI/4); g.fillStyle='#ff9800'; g.fillRect(-88,-88,176,176); g.strokeStyle='#111'; g.lineWidth=10; g.strokeRect(-80,-80,160,160);
+  g.rotate(-Math.PI/4); g.fillStyle='#111'; g.textAlign='center'; g.textBaseline='middle'; g.font='900 46px "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif';
+  g.fillText('前方',0,-26); g.fillText('施工',0,30);
+  const t=new THREE.CanvasTexture(c); t.colorSpace=THREE.SRGBColorSpace;
+  const grp=new THREE.Group(); const s=new THREE.Mesh(new THREE.PlaneGeometry(1.8,1.8), new THREE.MeshBasicMaterial({map:t,transparent:true})); s.position.y=1.9; grp.add(s);
+  const p=new THREE.Mesh(new THREE.BoxGeometry(.1,1.2,.1),M.steel); p.position.y=.6; grp.add(p); return grp;
+}
+
+/* ================= 開場：台灣老牆＋油漆大字 ================= */
+const titleSet = new THREE.Group(); scene.add(titleSet);
+{
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 1820; const g = c.getContext('2d');
+  const wallTex = new THREE.CanvasTexture(c); wallTex.colorSpace = THREE.SRGBColorSpace;
+  const paint = (img)=>{                                      // 牆面與油漆大字都由 Gemini 一起畫好
+    if (img){ g.drawImage(img,0,0,1024,1820); }
+    else { g.fillStyle='#f2efe6'; g.fillRect(0,0,1024,1820);
+      g.font='900 200px "Zhi Mang Xing","Noto Sans TC",sans-serif'; g.fillStyle='#c81818'; g.textAlign='center'; g.fillText('阿伯跑酷',512,640); }
+    wallTex.needsUpdate = true;
+  };
+  paint(null);
+  const im = new Image(); im.onload = ()=>paint(im); im.src = ASSET.tex.wall;
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(11, 19.6), new THREE.MeshBasicMaterial({map:wallTex, toneMapped:false}));
+  wall.position.set(-1.5, 19.6*0.86 - 19.6/2, -5.5);   // 讓圖中的地面線對齊 y=0
+  titleSet.add(wall);
+  const fl = new THREE.Mesh(new THREE.PlaneGeometry(20,20).rotateX(-Math.PI/2), M.road); fl.receiveShadow = true; titleSet.add(fl);
+}
+
+/* ================= 主角 ================= */
+const player = new THREE.Group(); scene.add(player);
+let model = null, mixer = null, actions = {}, curAction = null; const modelHeight = 1.75;
+const loader = new GLTFLoader();
+const loadGLB = url => new Promise((res,rej)=>loader.load(url,res,undefined,rej));
+function fallbackModel(){
+  const g = new THREE.Group();
+  const t = new THREE.Mesh(new THREE.BoxGeometry(.6,.7,.35), new THREE.MeshLambertMaterial({color:0xf5f5f5})); t.position.y=1.15; g.add(t);
+  const l = new THREE.Mesh(new THREE.BoxGeometry(.5,.8,.3), new THREE.MeshLambertMaterial({color:0x1b1b1b})); l.position.y=.4; g.add(l);
+  const h = new THREE.Mesh(new THREE.SphereGeometry(.2,12,10), new THREE.MeshLambertMaterial({color:0xd9a27c})); h.position.y=1.68; g.add(h);
+  g.traverse(o=>o.castShadow=true); return g;
+}
+function pickClip(clips, words){ return clips.find(c=>words.some(w=>c.name.toLowerCase().includes(w))); }
+async function loadPlayer(){
+  try{
+    const gltf = await loadGLB(ASSET.player);
+    let m = SkeletonUtils.clone(gltf.scene); m.updateMatrixWorld(true);
+    const bone = re => { let f=null; m.traverse(o=>{ if(!f && o.isBone && re.test(o.name)) f=o; }); return f; };
+    const wp = o => o.getWorldPosition(new THREE.Vector3());
+    const top = bone(/headtop/i) || bone(/head$/i), hips = bone(/hips/i);
+    const toes = []; m.traverse(o=>{ if(o.isBone && /(toe|foot)/i.test(o.name)) toes.push(wp(o).y); });
+    if (top && hips && toes.length){
+      const minY = Math.min(...toes), h = wp(top).y - minY, hp = wp(hips), sc = modelHeight / Math.max(1e-4, h*1.04);
+      m.scale.multiplyScalar(sc); m.position.set(-hp.x*sc, -minY*sc + 0.02, -hp.z*sc);
+    }
+    m.traverse(o=>{ if(o.isMesh){ o.castShadow = true; o.frustumCulled = false; } });
+    const holder = new THREE.Group(); holder.add(m); holder.rotation.y = Math.PI; player.add(holder); model = holder;
+    const clips = gltf.animations || [];
+    for (const c of clips) for (const t of c.tracks){
+      if (/hips.*\.position$/i.test(t.name)){ const v=t.values; for (let i=3;i<v.length;i+=3){ v[i]=v[0]; v[i+2]=v[2]; } }
+    }
+    if (clips.length){
+      mixer = new THREE.AnimationMixer(m);
+      const set = (k, words, once) => { const c = pickClip(clips, words); if(!c) return; const a = mixer.clipAction(c);
+        if (once){ a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; } actions[k] = a; };
+      set('run',['run','跑']); set('jump',['jump','跳'],true); set('idle',['idle','待机','待機']);
+      set('fall',['fall','摔'],true); set('cheer',['cheer','欢','歡']); set('warm',['warm','热身','熱身']);
+      play(actions.warm ? 'warm' : 'idle');
+    }
+  }catch(e){ const g = fallbackModel(); player.add(g); model = g; }
+}
+function play(name, speed=1){
+  const a = actions[name]; if (!a) return; if (a === curAction){ a.timeScale = speed; return; }
+  a.reset(); a.timeScale = speed; a.fadeIn(.15).play(); if (curAction) curAction.fadeOut(.15); curAction = a;
+}
+
+/* ================= 道具與 NPC 模板 ================= */
+const PROPS = {};
+const PROP_SPEC = { scooter:[2.0,'z'], dog:[1.0,'y'], bubbletea:[0.7,'y'], clothesline:[LANE*0.95,'x'],
+  ditchcover:[LANE*0.9,'x'], douli:[1.35,'x'], slippers:[1.05,'x'] };
+function fitModel(root, size, axis){
+  let b=new THREE.Box3().setFromObject(root), v=b.getSize(new THREE.Vector3());
+  if (axis==='x' && v.z > v.x*1.2){ root.rotation.y = Math.PI/2; root.updateMatrixWorld(true); b=new THREE.Box3().setFromObject(root); v=b.getSize(new THREE.Vector3()); }
+  if (axis==='z' && v.x > v.z*1.2){ root.rotation.y = Math.PI/2; root.updateMatrixWorld(true); b=new THREE.Box3().setFromObject(root); v=b.getSize(new THREE.Vector3()); }
+  root.scale.multiplyScalar(size/Math.max(1e-4,v[axis]));
+  root.updateMatrixWorld(true);
+  const b2=new THREE.Box3().setFromObject(root), c=b2.getCenter(new THREE.Vector3());
+  root.position.x -= c.x; root.position.y -= b2.min.y; root.position.z -= c.z;
+  root.traverse(o=>{ if(o.isMesh){ o.castShadow=true; } });
+  const g=new THREE.Group(); g.add(root); return g;
+}
+async function loadProps(){
+  await Promise.all(Object.entries(PROP_SPEC).map(async ([k,[size,axis]])=>{
+    try{ const g = await loadGLB(ASSET.props[k]); PROPS[k] = fitModel(g.scene,size,axis); }catch(e){}
+  }));
+}
+const CARS = [];   // {tpl, len, roofK, tint}
+const CAR_COLORS = [0xe53935,0x1e88e5,0xfdd835,0x43a047,0xfb8c00,0x8e24aa,0x00acc1,0xff4081,0xffffff];
+async function loadCars(){
+  await Promise.all(ASSET.cars.map(async ([url,len,tint,roofK,wall])=>{
+    try{ const g = await loadGLB(url); const t = fitModel(g.scene, 1, 'z'); CARS.push({tpl:t, len, tint, roofK, wall}); }catch(e){}
+  }));
+}
+function boxCar(){ // 沒有模型時的備用車
+  const col = new THREE.MeshLambertMaterial({color:pick(CAR_COLORS)}); const g=new THREE.Group();
+  const b=new THREE.Mesh(new THREE.BoxGeometry(1.8,.8,4.2),col); b.position.y=.65; g.add(b);
+  const t=new THREE.Mesh(new THREE.BoxGeometry(1.6,.6,2.2),M.glass); t.position.set(0,1.35,-.2); g.add(t);
+  g.traverse(o=>o.castShadow=true); return {obj:g, len:4.2, roofH:1.6};
+}
+function makeCar(){
+  if (!CARS.length) return boxCar();
+  const c = pick(CARS), k = c.len > 9 ? R(0.95,1.05) : R(0.85, 1.25), len = c.len * k;
+  const obj = c.tpl.clone(true); obj.scale.setScalar(len);
+  if (c.tint){ const col = new THREE.Color(pick(CAR_COLORS));
+    obj.traverse(o=>{ if(o.isMesh){ o.material = o.material.clone(); o.material.color.copy(col); } }); }
+  obj.updateMatrixWorld(true);
+  const h = new THREE.Box3().setFromObject(obj).getSize(new THREE.Vector3()).y;
+  return {obj, len, roofH: c.wall ? 99 : h * c.roofK, wall: c.wall};
+}
+
+/* ================= 聲音 ================= */
+const VOICE = {start:'01',jump:'02',slide:'03',drink:'04',streak:'05',close:'06',hit:'07',dog:'08',scooter:'09',over:'10',record:'11',again:'12',
+  illegal:'13',carhit:'14',roof:'15',jump2:'16',jump3:'17',turnwarn:'18',turned:'19',wallhit:'20',trenchwarn:'21',trenchfall:'22',douli:'23',slippers:'24',blocked:'25'};
+let actx = null; const vbuf = {}; let lastVoice = 0;
+async function initAudio(){
+  if (actx) return; actx = new (window.AudioContext||window.webkitAudioContext)();
+  await Promise.all(Object.entries(VOICE).map(async ([k,n])=>{
+    try{ const r = await fetch(`voice/${n}.mp3`); if(!r.ok) return; vbuf[k] = await actx.decodeAudioData(await r.arrayBuffer()); }catch(e){}
+  }));
+}
+function say(k, force=false){
+  if (!actx || !vbuf[k]) return false;
+  const now = performance.now(); if (!force && now - lastVoice < 900) return false;
+  lastVoice = now; const s = actx.createBufferSource(); s.buffer = vbuf[k]; s.connect(actx.destination); s.start(); return true;
+}
+function blip(f=660, d=.08, type='square', vol=.06){
+  if (!actx) return; const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.value = f; g.gain.value = vol; g.gain.exponentialRampToValueAtTime(.0001, actx.currentTime+d);
+  o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime+d);
+}
+
+/* ================= 遊戲狀態 ================= */
+const $ = id => document.getElementById(id);
+const JW = ROADW + WALK*2;               // 路口大小
+let state='menu', speed=12, dist=0, score=0, drinks=0, streak=0, best=0;
+let lane=0, laneX=0, vy=0, py=0, sliding=0, shield=0, sprint=0, jumps=0, jumpCd=0, grounded=true;
+let built=0, nextTurn=0, turnDir=1, turnQueued=false, junctionBuilt=false, rowAt=0, camYaw=0, playerYaw=0;
+let segs=[], items=[], deco=[], spoke={}, cleanT=0, fallY=0, deathType='';
+try{ best = +localStorage.getItem('abo_best') || 0; }catch(e){}
+$('hudBest').textContent = '最高 '+best;
+const shadowBlob = new THREE.Mesh(new THREE.CircleGeometry(.45,20), new THREE.MeshBasicMaterial({color:0,transparent:true,opacity:.22}));
+shadowBlob.rotation.x=-Math.PI/2; shadowBlob.position.y=.03; scene.add(shadowBlob);
+const aura = new THREE.Mesh(new THREE.SphereGeometry(1.1,20,14), new THREE.MeshBasicMaterial({color:0xffd54f,transparent:true,opacity:.18,depthWrite:false}));
+aura.visible=false; scene.add(aura);
+
+function toast(t){ const el=$('toast'); el.textContent=t; el.style.opacity=1; clearTimeout(toast.t); toast.t=setTimeout(()=>el.style.opacity=0, 900); }
+function clearWorld(){ for (const o of [...world.children]) world.remove(o); segs=[]; items=[]; deco=[]; world.position.set(0,0,0); world.rotation.set(0,0,0); }
+function reset(){
+  clearWorld();
+  speed=12; dist=0; score=0; drinks=0; streak=0; lane=0; laneX=0; vy=0; py=0; sliding=0; shield=0; sprint=0; jumps=0; jumpCd=0;
+  grounded=true; spoke={}; camYaw=0; playerYaw=0; deathType=''; turning=null;
+  built=-SEG; nextTurn=R(150,200); turnDir=Math.random()<.5?-1:1; turnQueued=false; junctionBuilt=false; rowAt=28;
+  player.position.set(0,0,0); player.rotation.set(0,0,0); player.scale.set(1,1,1); if (model) model.rotation.y = Math.PI;
+  buildAhead();
+}
+function buildAhead(){
+  while (built < 150){
+    if (!junctionBuilt && built + SEG > nextTurn - JW/2 - 12){ buildJunction(); break; }
+    if (junctionBuilt) break;
+    const s = makeSegment(); place(s, 0, -(built + SEG/2)); segs.push(s); built += SEG;
+  }
+}
+function buildJunction(){
+  junctionBuilt = true;
+  // 補一段短路接到路口
+  const gap = (nextTurn - JW/2) - built;
+  if (gap > 0.5){ const s = makeSegment(false); s.scale.z = gap/SEG; place(s, 0, -(built + gap/2)); segs.push(s); }
+  built = nextTurn + JW/2;
+  const j = makeJunctionPlate(); place(j, 0, -nextTurn); segs.push(j);
+  // 路口正前方：一排騎樓（撞牆處）＋轉彎指示牌
+  for (let k=-1;k<=1;k++){ const b = pick(BUILD_VARIANTS).clone(); place(b, k*BW, -(nextTurn + JW/2), 0); segs.push(b); }
+  const sign = makeArrowSign(turnDir); place(sign, -turnDir*1.6, -(nextTurn + JW/2 - 0.8), 0); segs.push(sign);
+  // 不能轉的那一側：矮牆＋花圃（轉彎時鏡頭會掃過，所以不放高樓）
+  { const g=new THREE.Group(); const w=new THREE.Mesh(new THREE.BoxGeometry(.5,1.3,JW+4), TILE[2]); w.position.y=.65; g.add(w);
+    for (let z=-JW/2-1.5; z<=JW/2+1.5; z+=1.6){ const b=new THREE.Mesh(new THREE.SphereGeometry(.55,8,6), M.plant); b.position.set(0,1.45,z); g.add(b); }
+    place(g, -turnDir*(JW/2+.3), -nextTurn); segs.push(g); }
+  // 轉進去的那條路先蓋好五段
+  for (let k=0;k<5;k++){
+    const s = makeSegment(); place(s, turnDir*(JW/2 + SEG/2 + k*SEG), -nextTurn, Math.PI/2); segs.push(s);
+  }
+}
+let turning = null;   // 轉彎動畫：整條街繞著路口中心轉 90 度
+function doTurn(){
+  turning = { th: turnDir*Math.PI/2, done: 0, pivotZ: -nextTurn };
+  lane = 0; $('arrow').style.opacity = 0; say('turned', true); blip(880,.1,'triangle',.08);
+}
+function stepTurn(dt){
+  const dur = 0.28, k = Math.min(dt/dur, 1 - turning.done/1), dth = turning.th * k; turning.done += k;
+  const P = new THREE.Vector3(0,0,turning.pivotZ);
+  world.position.sub(P).applyAxisAngle(UP, dth).add(P); world.rotation.y += dth; world.updateMatrixWorld();
+  playerYaw = -turning.th * (1 - turning.done) * 0.6;
+  if (turning.done >= 0.999){
+    const d = -turning.pivotZ; turning = null;
+    built = d + JW/2 + 5*SEG; nextTurn = built + R(130, 190) * Math.max(.7, 1 - dist/6000);
+    turnDir = Math.random()<.5?-1:1; turnQueued=false; junctionBuilt=false; rowAt = d + JW/2 + 14; spoke.turn = 0;
+  }
+}
+function start(isAgain){
+  reset(); state='run'; titleSet.visible=false; world.visible=true; $('hud').style.visibility='visible'; $('startPanel').classList.add('hidden'); $('overPanel').classList.add('hidden');
+  play('run', 1.2); say(isAgain ? 'again' : 'start', true);
+}
+function gameOver(type){
+  if (state!=='run') return; state='over'; deathType=type; aura.visible=false; $('arrow').style.opacity=0;
+  if (type==='trench'){ say('trenchfall', true); } else { play('fall'); say(type==='car'?'carhit':type==='wall'?'wallhit':'hit', true); }
+  blip(160,.35,'sawtooth',.1);
+  const newRec = score > best;
+  if (newRec){ best = score; try{ localStorage.setItem('abo_best', best); }catch(e){} $('hudBest').textContent = '最高 '+best; }
+  setTimeout(()=>{ say(newRec ? 'record' : 'over', true); if (newRec) play('cheer'); }, 1500);
+  $('overTitle').textContent = {trench:'掉進壕溝了！', car:'撞到車了！', wall:'沒轉到彎！'}[type] || '腳酸了！';
+  $('overText').innerHTML = `分數 <b>${score}</b>　🧋 ${drinks} 杯　跑了 ${Math.floor(dist)} 公尺${newRec?'<br>🎉 新紀錄！':''}`;
+  setTimeout(()=>$('overPanel').classList.remove('hidden'), 900);
+}
+
+/* ================= 生成障礙物 ================= */
+function mkScooter(){ return PROPS.scooter ? {obj:PROPS.scooter.clone(true), kind:'scooter', hitH:2.4, moving:true} : null; }
+function mkDog(){ return PROPS.dog ? {obj:PROPS.dog.clone(true), kind:'dog', hitH:1.2} : null; }
+function mkBar(){ return PROPS.clothesline ? {obj:PROPS.clothesline.clone(true), kind:'bar', low:1.35} : null; }
+function mkDrink(y=0){ if(!PROPS.bubbletea) return null; const g=PROPS.bubbletea.clone(true); g.position.y=0.55+y; const w=new THREE.Group(); w.add(g); return {obj:w, kind:'drink', inner:g}; }
+function mkPower(type, y=0){
+  const src = PROPS[type==='douli'?'douli':'slippers']; if (!src) return null;
+  const inner = src.clone(true); inner.position.y = 1.0 + y; const w=new THREE.Group(); w.add(inner);
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(.85,.07,8,28), new THREE.MeshBasicMaterial({color:type==='douli'?0xffd54f:0x4fc3f7}));
+  ring.rotation.x=Math.PI/2; ring.position.y=.06+y; w.add(ring);
+  return {obj:w, kind:'power', ptype:type, inner};
+}
+function addItem(it, x, d, ry=0){ if(!it) return; place(it.obj, x, -d, ry); it.d0=d; items.push(it); }
+function spawnRow(d){
+  const lanes=[-1,0,1].sort(()=>Math.random()-.5);
+  const late = dist + d;
+  const pTrench = late > 800 ? Math.min(.28, .08 + (late-800)/6000) : 0;
+  if (Math.random() < pTrench){ return spawnTrench(d, late > 1500 && Math.random() < .5 ? 3 : 2); }
+  const pCar = Math.min(.45, .22 + late/8000);
+  if (Math.random() < pCar){
+    const c = makeCar(); c.obj.traverse(o=>o.castShadow=true);
+    const side = c.wall ? pick([-1,0,1]) : (Math.random()<.5?-1:1);
+    const it = {obj:c.obj, kind:'car', len:c.len, roofH:c.roofH, lane:side}; addItem(it, side*LANE, d + c.len/2, Math.random()<.5?0:Math.PI);
+    if (c.wall){ if (Math.random()<.6) for (let k=0;k<4;k++) addItem(mkDrink(), -side*LANE || LANE, d - 2 + k*2.2); return c.len + 10; }
+    if (Math.random()<.7){ const n=Math.max(1,Math.floor(c.len/1.6)); for(let k=0;k<n;k++) addItem(mkDrink(c.roofH), side*LANE, d+0.8+k*1.6); }
+    else addItem(mkPower(Math.random()<.5?'douli':'slippers', c.roofH), side*LANE, d + c.len/2);
+    if (Math.random()<.5){ const o=mkDog()||mkBar(); if(o) addItem(o, -side*LANE*(Math.random()<.5?1:0), d+R(0,3)); }
+    return c.len + 10;
+  }
+  const nObs = Math.random() < .45 ? 1 : 2;
+  for (let i=0;i<nObs;i++){
+    const t=Math.random(); const it = t<.36 ? mkScooter() : t<.64 ? mkDog() : t<.84 ? mkBar() : mkDog();
+    addItem(it, lanes[i]*LANE, d);
+  }
+  const free = lanes[nObs];
+  if (Math.random() < .1 && late > 150){ addItem(mkPower(Math.random()<.5?'douli':'slippers'), free*LANE, d); return 0; }
+  if (Math.random() < .7) for (let k=0;k<4;k++) addItem(mkDrink(), free*LANE, d - 2 + k*2.2);
+  return 0;
+}
+function spawnTrench(d, cells){
+  const len = speed * (cells===3 ? 1.22 : 0.85) + 1.5;
+  const g = new THREE.Group();
+  const pit = new THREE.Mesh(new THREE.BoxGeometry(ROADW+0.02, 0.06, len), M.pit); pit.position.y=.02; g.add(pit);
+  for (const z of [-len/2, len/2]){ const w=new THREE.Mesh(new THREE.BoxGeometry(ROADW,.9,.12),M.dirt); w.position.set(0,-.4,z); g.add(w); }
+  for (const s of [-1,1]) for (const z of [-len/2-.3, len/2+.3]){
+    const bar=new THREE.Mesh(new THREE.BoxGeometry(1.2,.35,.25), M.red); bar.position.set(s*(HALF-.5),.75,z); g.add(bar);
+    const st=new THREE.Mesh(new THREE.BoxGeometry(.12,.75,.12), M.white); st.position.set(s*(HALF-.5),.37,z); g.add(st);
+  }
+  for (let k=0;k<cells;k++){ const plate=new THREE.Mesh(new THREE.BoxGeometry(.3,.04,.3),M.yellow); plate.position.set(-HALF+.4,.06,-len/2+(k+.5)*len/cells); g.add(plate); }
+  const it = {obj:g, kind:'trench', len}; addItem(it, 0, d + len/2);
+  const sign = makeWorkSign(); place(sign, HALF+0.3, -(d - 18)); deco.push(sign);
+  for (let k=0;k<Math.max(2,cells+1);k++) addItem(mkDrink(1.2+Math.sin((k+.5)/(cells+1)*Math.PI)*1.6), 0, d + (k+.5)*len/(cells+1));
+  if (!spoke.trench){ spoke.trench=1; }
+  return len + 14;
+}
+
+/* ================= 操作 ================= */
+const JV = 9.6; const GOD = false;
+function act(dir){
+  if (state !== 'run') return;
+  if ((dir==='L'||dir==='R') && junctionBuilt && nextTurn < 24 && nextTurn > -JW/2){
+    const want = turnDir<0 ? 'L' : 'R';
+    if (dir === want){ turnQueued = true; $('arrow').classList.add('ok'); blip(980,.06,'triangle',.07); return; }
+  }
+  if (dir==='L' && lane>-1){ lane--; blip(520,.05); }
+  if (dir==='R' && lane<1){ lane++; blip(520,.05); }
+  if (dir==='U'){
+    if (grounded){
+      if (jumpCd > 0){ toast('腳軟了，等一下！'); return; }
+      vy = JV; jumps = 1; grounded = false; sliding = 0; say('jump'); blip(780,.08); play('jump',1.3);
+    } else if (jumps < 3 && jumpCd <= 0){
+      jumps++; vy = JV * (jumps===2 ? 1.02 : 1.05); say(jumps===2?'jump2':'jump3', true); blip(780+jumps*140,.08); play('jump',1.6);
+    }
+    updateJumpUI();
+  }
+  if (dir==='D'){ sliding = .75; if (!grounded) vy = -16; say('slide'); blip(300,.08); }
+}
+function updateJumpUI(){
+  const el=$('jumps'); el.classList.toggle('cd', jumpCd>0);
+  [...el.children].forEach((d,i)=>d.classList.toggle('off', jumpCd<=0 && i < jumps));
+}
+let tx=0, ty=0, tracking=false;
+stage.addEventListener('touchstart', e=>{ const t=e.changedTouches[0]; tx=t.clientX; ty=t.clientY; tracking=true; }, {passive:true});
+stage.addEventListener('touchmove', e=>{
+  if (!tracking) return; const t=e.changedTouches[0];
+  let dx=t.clientX-tx, dy=t.clientY-ty;
+  if (rotated){ const ox=dx; dx=dy; dy=-ox; }
+  if (Math.hypot(dx,dy) < 26) return;
+  tracking=false;
+  if (Math.abs(dx) > Math.abs(dy)) act(dx>0?'R':'L'); else act(dy<0?'U':'D');
+}, {passive:true});
+stage.addEventListener('touchend', ()=>tracking=false, {passive:true});
+addEventListener('keydown', e=>{
+  const m = {ArrowLeft:'L',ArrowRight:'R',ArrowUp:'U',ArrowDown:'D',a:'L',d:'R',w:'U',s:'D',' ':'U'}[e.key];
+  if (m){ e.preventDefault(); act(m); }
+});
+$('startBtn').addEventListener('click', async ()=>{ await tryLockLandscape(); await initAudio(); start(false); });
+$('againBtn').addEventListener('click', async ()=>{ await initAudio(); start(true); });
+
+/* ================= 主迴圈 ================= */
+const clock = new THREE.Clock(); let menuT = 0;
+function tick(){
+  const dt = Math.min(clock.getDelta(), 1/20);
+  if (mixer) mixer.update(dt);
+  if (state === 'run') step(dt);
+  else if (state === 'over' && deathType==='trench'){ fallY = Math.max(-4, fallY - dt*8); player.position.y = fallY; }
+  else if (state === 'menu'){
+    menuT += dt;
+    camRig.rotation.y = 0; camRig.position.set(0,0,0);
+    if (model) model.rotation.y = 0.6;                                         // 側身正面
+    camera.position.set(0.5, 0.22, 2.55); camera.lookAt(0.05, 2.25, -1.4);      // 低角度仰拍
+    player.position.set(0, 0, 0);
+  }
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+const tmp = new THREE.Vector3();
+function step(dt){
+  if (turning){ laneX += (0 - laneX) * Math.min(1, dt*16); player.position.x = laneX; camRig.position.x = laneX*.6; stepTurn(dt); return; }
+  speed = Math.min(28, 12 + dist/110) * (sprint>0 ? 1.45 : 1);
+  if (sprint>0) sprint -= dt;
+  const dz = speed*dt; dist += dz;
+  score = Math.floor(dist) + drinks*20;
+  // 世界往後退
+  world.position.z += dz; built -= dz; nextTurn -= dz; rowAt -= dz;
+  world.updateMatrixWorld();
+  buildAhead();
+  // 轉彎
+  const arrow = $('arrow');
+  if (junctionBuilt && nextTurn < 30 && nextTurn > -JW/2){
+    arrow.textContent = turnDir<0 ? '⬅' : '➡'; arrow.style.opacity = 1; if(!turnQueued) arrow.classList.remove('ok');
+    if (!spoke.turn){ spoke.turn = 1; say('turnwarn', true); }
+    if (turnQueued && nextTurn <= 0.4){ doTurn(); return; }
+    else if (!turnQueued && nextTurn < -JW/2 + 1.6){ gameOver('wall'); return; }
+  } else arrow.style.opacity = 0;
+  // 生成障礙列（路口附近不放）
+  while (rowAt < 100){
+    if (junctionBuilt && rowAt > nextTurn - 34){ rowAt = nextTurn + 999; break; }
+    const extra = spawnRow(rowAt);
+    rowAt += (extra || (22 + Math.random()*10) * Math.max(.75, 12/speed*1.25));
+  }
+  // 主角
+  laneX += (lane*LANE - laneX) * Math.min(1, dt*14);
+  playerYaw *= Math.max(0, 1 - dt*9);
+  camRig.rotation.y = 0; camRig.position.x = laneX*.6;
+  camera.position.set(0, 4.6 + py*.3, 7.6); camera.lookAt(0, 1.9 + py*.35, -6);
+  player.position.x = laneX; player.rotation.y = playerYaw;
+  // 地面高度（車頂、壕溝）
+  let ground = 0, inTrench = false, carHit = null;
+  const feet = py;
+  for (const it of items){
+    if (it.kind!=='car' && it.kind!=='trench') continue;
+    const p = posOf(it.obj); const half = it.len/2;
+    if (p.z - half > 0.4 || p.z + half < -0.4) continue;
+    if (it.kind==='trench'){ inTrench = true; continue; }
+    if (Math.abs(p.x - laneX) < LANE*0.55){
+      if (feet >= it.roofH - 0.3){ ground = Math.max(ground, it.roofH); if(!it.onRoof){ it.onRoof=1; say('roof'); } }
+      else carHit = it;
+    }
+  }
+  if (carHit && !(sprint>0) && !GOD){
+    if (shield>0){ shield=0; carHit.kind='wreck'; carHit.obj.visible=false; toast('斗笠擋下了！'); say('blocked',true); }
+    else { gameOver('car'); return; }
+  }
+  if (inTrench && ground===0 && grounded && py <= 0.01 && !GOD){ fallY = 0; gameOver('trench'); return; }
+  vy -= 30*dt; py += vy*dt;
+  if (py <= ground && vy <= 0 && !(inTrench && ground===0)){
+    if (!grounded){ if (jumps >= 3){ jumpCd = 2; } jumps = 0; grounded = true; if (curAction===actions.jump) play('run', speed/10); updateJumpUI(); }
+    py = ground; vy = 0;
+  } else if (py > ground + 0.05) { grounded = false; }
+  if (inTrench && ground===0 && py <= 0 && vy < 0 && !GOD){ fallY = 0; gameOver('trench'); return; }
+  if (grounded && jumpCd > 0){ jumpCd -= dt; if (jumpCd <= 0){ jumpCd = 0; updateJumpUI(); } }
+  player.position.y = py;
+  if (sliding > 0) sliding -= dt;
+  player.scale.y += ((sliding>0?.5:1) - player.scale.y) * Math.min(1, dt*18);
+  if (!mixer) player.position.y += grounded ? Math.abs(Math.sin(dist*1.6))*.1 : 0;
+  else if (curAction === actions.run) actions.run.timeScale = speed/10;
+  shadowBlob.visible = !model || !mixer; shadowBlob.position.x = laneX;
+  aura.visible = shield>0 || sprint>0; aura.material.color.set(sprint>0?0x4fc3f7:0xffd54f);
+  aura.position.set(laneX, 1+py, 0); aura.material.opacity = .14+.06*Math.sin(performance.now()/120);
+  // 物件互動
+  const pH = sliding > 0 ? .9 : 1.75;
+  for (let i=items.length-1;i>=0;i--){
+    const it = items[i];
+    if (it.moving){ const p = posOf(it.obj).clone(); p.z += speed*.35*dt; world.worldToLocal(p); it.obj.position.copy(p); }
+    if (it.inner) it.inner.rotation.y += dt*3;
+    const p = posOf(it.obj);
+    if (p.z > 14 || Math.abs(p.x) > 40){ world.remove(it.obj); items.splice(i,1); if (it.kind==='drink') streak = 0; continue; }
+    if (it.kind==='car' || it.kind==='trench' || it.kind==='wreck' || it.done) continue;
+    if (!it.warned && p.z > -16 && Math.abs(p.x - laneX) < 1.2){
+      it.warned = true;
+      if (it.kind==='dog' && !spoke.dog){ spoke.dog = 1; say('dog'); }
+      if (it.kind==='scooter' && Math.random()<.4) say('scooter');
+    }
+    const same = Math.abs(p.x - laneX) < LANE*.45;
+    if (p.z > -0.7 && p.z < 0.7 && same){
+      const iy = it.obj.position.y;
+      if (it.kind==='drink' || it.kind==='power'){
+        const itemY = (it.inner ? it.inner.position.y : 0);
+        if (Math.abs((py + 0.9) - itemY) > 1.6) continue;
+        it.done = true; world.remove(it.obj); items.splice(i,1);
+        if (it.kind==='power'){
+          if (it.ptype==='douli'){ shield = 1; toast('斗笠護身！'); say('douli', true); }
+          else { sprint = 5; toast('藍白拖衝刺！'); say('slippers', true); }
+          blip(1200,.12,'triangle',.1);
+        } else {
+          drinks++; streak++; blip(990,.07,'triangle',.08);
+          if (streak % 5 === 0){ say('streak', true); toast('手氣真好！+'+streak); } else say('drink');
+        }
+        continue;
+      }
+      let hit = it.kind==='bar' ? pH > it.low : py < it.hitH*.55;
+      if (hit && sprint > 0){ hit = false; it.obj.visible = false; say('close'); }
+      if (hit && shield > 0){ hit = false; shield = 0; it.done = true; world.remove(it.obj); items.splice(i,1); toast('斗笠擋下了！'); say('blocked', true); blip(400,.2,'square',.1); continue; }
+      if (hit && !GOD){ gameOver('hit'); return; }
+      it.done = true; if (it.kind!=='bar' && py < it.hitH*.8) say('close');
+    }
+  }
+  // 預告違停與施工
+  for (const it of items){
+    if (it.kind==='car' && !it.warned2){ const p=posOf(it.obj); if (p.z > -30 && Math.abs(p.x-laneX)<1.2){ it.warned2=1; if(Math.random()<.5) say('illegal'); } }
+    if (it.kind==='trench' && !it.warned2){ const p=posOf(it.obj); if (p.z > -40){ it.warned2=1; say('trenchwarn', true); toast('前方施工！'); } }
+  }
+  // 清理身後的路段
+  cleanT += dt;
+  if (cleanT > .5){ cleanT = 0;
+    for (const arr of [segs, deco]) for (let i=arr.length-1;i>=0;i--){ const p=posOf(arr[i]); if (p.z > 40 || Math.abs(p.x) > 120){ world.remove(arr[i]); arr.splice(i,1); } }
+  }
+  $('hudScore').textContent = '分數 '+score;
+  $('hudDrink').textContent = '🧋 '+drinks;
+}
+
+Promise.all([loadPlayer(), loadProps(), loadCars()]).then(()=>{ $('loading').textContent = '準備好了！'; reset(); world.visible=false; });
+reset(); world.visible=false;
+tick();
+</script>
+</body>
+</html>
