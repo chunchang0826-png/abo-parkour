@@ -9,11 +9,14 @@
 - 違停車可以跳上車頂跑；垃圾車太高跳不過，只能換車道
 - 中後段會出現施工壕溝，2 格長要二段跳、3 格長要三段跳
 - 斗笠：擋一次撞擊；藍白拖：衝刺 5 秒無敵
+- 沿路撿桃酥加分
 
 ## 素材
 - 主角、道具、車輛：Gemini 生圖後以 Tripo 轉成 3D 模型
 - 街景：程式繪製的騎樓透天厝，搭配 Gemini 生成的磁磚、鐵捲門、地坪與柏油貼圖
 - 配音：豆包生成
+- 配樂：Juhani Junkala〈5 Chiptunes (Action)〉中的 Title Screen 與 Level 1（OpenGameArt，CC0）
+- 天空、首頁背景、按鈕：Gemini 繪製
 
 ## 執行
 用任何靜態網頁伺服器開啟 `index.html` 即可（需要連網載入 three.js）。
